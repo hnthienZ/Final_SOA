@@ -1,0 +1,1 @@
+{"name":"inventory-service","version":"1.0.0","main":"src.js","scripts":{"start":"node src.js"},"dependencies":{"amqplib":"^0.10.5","express":"^4.21.2","pg":"^8.13.1"}}

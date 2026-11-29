@@ -1,0 +1,24 @@
+﻿:root{--holiday-pine:#174b3d;--holiday-red:#a52a35;--holiday-gold:#c39a49}.holiday-app .shop-intro{position:relative;overflow:hidden;background:linear-gradient(115deg,#153d32 0%,#205846 66%,#772b34 100%);color:#fff;border:1px solid #d3b66c55;box-shadow:0 18px 55px #163d3017}.holiday-app .shop-intro:after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.48;background:radial-gradient(circle at 10% 18%,#f8da8c 0 2px,transparent 3px),radial-gradient(circle at 22% 32%,#fff 0 2px,transparent 3px),radial-gradient(circle at 72% 15%,#efcb79 0 2px,transparent 3px),radial-gradient(circle at 90% 65%,#fff 0 2px,transparent 3px),linear-gradient(100deg,transparent 60%,#ffffff12)}.holiday-app .shop-intro>*{position:relative;z-index:1}.holiday-app .shop-intro .eyebrow{color:#f0d28c}.holiday-app .shop-intro h1,.holiday-app .shop-intro p{color:#fff}.holiday-app .intro-mark{color:#f5d991}.holiday-app .button-primary,.holiday-app .checkout-submit{background:var(--holiday-pine);border-color:var(--holiday-pine)}.holiday-app .button-primary:hover,.holiday-app .checkout-submit:hover{background:#0f392e}.holiday-app .side-link.active{background:#e7eee4;color:#174b3d}.holiday-app .poster-card:hover{border-color:#c6a65e}.holiday-app .poster-open{background:#174b3d}.holiday-app .eyebrow{color:#a52a35}.holiday-app .sidebar:before{content:"";position:absolute;top:0;left:14px;right:14px;height:2px;background:linear-gradient(90deg,#a52a35,#d2ae57,#174b3d,#a52a35);opacity:.75}
+.auth-scene{position:relative;isolation:isolate;overflow:hidden;min-height:100svh;background:radial-gradient(ellipse at 75% 35%,#164b3e,#061412 65%);color:#f8fafc}.auth-card{position:relative;z-index:4}.auth-copyright{position:relative;z-index:4}.auth-scene .glow{z-index:1}.snowfall{display:none}
+.holiday-app aside.sidebar{position:fixed;height:100vh;height:100dvh;inset:0 auto 0 0;z-index:10}
+.holiday-app main.main-area{position:relative;z-index:3;padding-top:28px}
+.holiday-app .poster-card .poster-open{opacity:1;transform:none}
+.holiday-app .poster-card:focus-visible{outline:2px solid var(--holiday-gold);outline-offset:4px}
+.holiday-app .detail-page{margin-top:0}
+.holiday-app .category-tree{margin:8px 0 5px 2px;padding:8px;border:1px solid #e4e7dd;border-radius:12px;background:linear-gradient(145deg,#f8f9f4,#eef1e9)}
+.holiday-app .tree-toggle{width:100%;min-height:38px;padding:8px 9px;border-radius:8px;color:#355347;font-weight:700;gap:9px}
+.holiday-app .tree-toggle:hover,.holiday-app .tree-toggle.expanded{background:#e5ece3}
+.holiday-app .tree-label{font-size:11px}
+.holiday-app .tree-toggle small{margin-left:auto;color:#8a9184;font-size:9px;font-weight:500;white-space:nowrap}
+.holiday-app .tree-items{margin:4px 0 2px 9px;padding:4px 0 4px 10px;border-left:1px solid #d6ddd1;gap:3px}
+.holiday-app .tree-items .tree-heading{min-height:auto;padding:10px 8px 4px;color:#455d4d;font-size:10px;letter-spacing:.04em;text-transform:uppercase}
+.holiday-app .tree-items .tree-item{min-height:32px;padding:7px 9px;border-radius:7px;color:#777e72;font-size:10px;transition:background .18s,color .18s,transform .18s}
+.holiday-app .tree-items .tree-child{padding-left:17px}
+.holiday-app .tree-items .tree-child{position:relative}
+.holiday-app .tree-items .tree-child:before{content:"";width:5px;height:1px;position:absolute;left:8px;top:50%;transform:translateY(-50%);background:#a3aa9d}
+.holiday-app .tree-items .tree-item:hover{background:#e7ece4;color:#174b3d;transform:translateX(2px)}
+.holiday-app .tree-items .tree-item.tree-active{background:#174b3d;color:#fff;font-weight:700;box-shadow:0 3px 9px #174b3d24}
+.holiday-app .tree-items .tree-all{margin-bottom:4px;background:#fff;color:#365848;font-weight:600}
+.holiday-app .poster-open{color:#fff;background:linear-gradient(105deg,#174b3d,#23614c);border:1px solid #cfb46e;box-shadow:0 8px 20px #102c2440;font-weight:700;letter-spacing:.04em;text-shadow:0 1px 2px #102c2466}
+.holiday-app .poster-card:hover .poster-open{background:linear-gradient(105deg,#a52a35,#c13b43);border-color:#e6c783}
+.inventory-history{margin-top:26px;border-top:1px solid var(--line);padding-top:20px}.inventory-history h2{font:500 20px 'Playfair Display',serif;color:var(--pine)}.inventory-movement{display:grid;grid-template-columns:minmax(0,1fr) 70px 190px;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);font-size:13px}.inventory-movement b{color:#21744c}.inventory-movement time{color:var(--muted);text-align:right}@media(max-width:720px){.inventory-movement{grid-template-columns:minmax(0,1fr) auto}.inventory-movement time{grid-column:1/-1;text-align:left}}

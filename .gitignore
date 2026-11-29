@@ -1,0 +1,9 @@
+
+# Local bank/payment configuration
+.env
+.env.*
+!.env.example
+
+# Build artifacts
+**/node_modules/
+frontend/dist/
