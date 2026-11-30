@@ -1,7 +1,8 @@
 FROM node:20-alpine
-WORKDIR /app
-COPY package*.json ./
+WORKDIR /app/services/payment-service
+COPY services/payment-service/package*.json ./
 RUN npm install --omit=dev
-COPY . .
+COPY shared /app/shared
+COPY services/payment-service ./
 EXPOSE 8006
-CMD ["npm","start"]
+CMD ["npm", "start"]

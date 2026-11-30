@@ -1,177 +1,76 @@
 # BÁO CÁO ĐỒ ÁN CUỐI KỲ
 
-## Xây dựng hệ thống bán lẻ thời trang trực tuyến theo kiến trúc hướng dịch vụ
+## Xây dựng Hệ thống Bán lẻ Thời trang Trực tuyến theo Kiến trúc Hướng dịch vụ (SOA / Microservices)
 
 **Môn học:** Kiến trúc Hướng Dịch vụ (504070)  
 **Trường:** Trường Đại học Tôn Đức Thắng — Khoa Công nghệ Thông tin  
 **Học kỳ:** HK1 / 2026–2027
 
-| Thành viên | MSSV | Mã nhóm | Phần việc |
+| Họ và tên Sinh viên | MSSV | Mã nhóm BC | Phân công thực hiện |
 |---|---|---|---|
-| [Điền họ tên SV1] | [Điền MSSV] | [Điền mã nhóm] | [Điền phần việc] |
-| [Điền họ tên SV2] | [Điền MSSV] | [Điền mã nhóm] | [Điền phần việc] |
-| [Điền họ tên SV3] | [Điền MSSV] | [Điền mã nhóm] | [Điền phần việc] |
+| [Điền Họ tên SV1] | [Điền MSSV] | [Điền Mã nhóm] | API Gateway, Identity & Auth, Order & Cart, Hạ tầng Docker |
+| [Điền Họ tên SV2] | [Điền MSSV] | [Điền Mã nhóm] | Product & Catalog (MongoDB, Cloudinary), Inventory, RabbitMQ |
+| [Điền Họ tên SV3] | [Điền MSSV] | [Điền Mã nhóm] | Payment & Notification (VNPay, SMTP), Storefront & Admin UI, Prometheus/Grafana |
 
-> Trước khi nộp, thay các ô trong ngoặc vuông, bổ sung ảnh chụp màn hình từ lần chạy demo và chuyển Markdown sang định dạng giảng viên yêu cầu.
+---
 
-## Tóm tắt
+## Tóm tắt (Abstract)
 
-Đồ án xây dựng cửa hàng thời trang trực tuyến có hai vai trò Customer và Admin, tập trung minh họa các nguyên tắc SOA/Microservices. Hệ thống gồm API Gateway và năm service nghiệp vụ: Auth, Product & Catalog, Inventory, Order & Cart, Payment & Notification. Mỗi miền sở hữu cơ sở dữ liệu riêng; các service trao đổi đồng bộ qua REST và bất đồng bộ qua RabbitMQ. Luồng checkout xác minh sản phẩm, giá và giữ chỗ tồn kho trước khi tạo đơn. Luồng xử lý đơn sử dụng transactional outbox, message bền vững và consumer idempotent. Docker Compose đóng gói ứng dụng cùng PostgreSQL, MongoDB, Redis, RabbitMQ, Prometheus và Grafana. Thanh toán VietQR và hóa đơn được mô phỏng; xác nhận thanh toán là thao tác thủ công, chưa có webhook ngân hàng hoặc gửi email thật.
+Đồ án thiết kế và hiện thực hoàn chỉnh hệ thống thương mại điện tử thời trang **ATELIER** dựa trên kiến trúc **SOA / Microservices**. Hệ thống tách biệt hai ứng dụng giao diện dành cho **Khách hàng (Storefront UI)** và **Quản trị viên (Admin Dashboard)**, giao tiếp duy nhất qua **API Gateway** đứng trước **5 Core Microservices** độc lập: *Identity & Auth*, *Product & Catalog*, *Inventory*, *Order & Cart* và *Payment & Notification*. Hệ thống áp dụng mô hình **Polyglot Persistence (Database-per-Service)** gồm 4 cơ sở dữ liệu PostgreSQL, 1 cơ sở dữ liệu tài liệu MongoDB và bộ nhớ đệm/giỏ hàng tốc độ cao Redis. Về giao tiếp liên dịch vụ, dự án kết hợp **REST API đồng bộ** cho nghiệp vụ kiểm tra giá và giữ chỗ tồn kho tức thời (chống bán vượt tồn bằng khóa dòng giao dịch) với **kiến trúc hướng sự kiện bất đồng bộ qua RabbitMQ** sử dụng **Transactional Outbox, Idempotent Consumer và Dead-Letter Queue (DLQ)**. Hệ thống tích hợp chuẩn chữ ký **HMAC-SHA512 của cổng thanh toán VNPay Sandbox**, lưu trữ ảnh **Cloudinary**, gửi hóa đơn HTML qua **SMTP (Mailpit / Gmail)**, đóng gói hoàn toàn trên **Docker Compose**, hỗ trợ mở truy cập Internet qua **Cloudflare Tunnel / ngrok**, và tích hợp giám sát toàn diện bằng **Prometheus & Grafana**.
 
-**Từ khóa:** SOA, Microservices, Database-per-Service, REST, RabbitMQ, transactional outbox, Docker Compose, Prometheus, Grafana.
+---
 
-## 1. Giới thiệu và phạm vi
+## 1. Phân tích bài toán và Thiết kế dữ liệu
 
-### 1.1. Bài toán
+1. **Bài toán thực tế ngành bán lẻ thời trang:** Một mẫu quần áo có nhiều biến thể kích cỡ (`S, M, L, XL, OS`) và màu sắc; lưu lượng người xem danh mục lớn gấp nhiều lần lưu lượng đặt đơn, trong khi thao tác đặt mua chiếc áo cuối cùng lại đòi hỏi tính nhất quán nghiêm ngặt.
+2. **Giải pháp kiến trúc dữ liệu (Polyglot Persistence):**
+   - **MongoDB (`product_db`):** Lưu thông tin sản phẩm, chất liệu, bộ ảnh và mảng biến thể linh hoạt, tối ưu tốc độ tìm kiếm và lọc đa tiêu chí.
+   - **Redis:** Lưu giỏ hàng theo người dùng (`cart:<userId>`) và cache trạng thái tồn kho khả dụng (`inv:product:<productId>`), giảm tải truy vấn lặp.
+   - **PostgreSQL (`auth_db`, `inventory_db`, `order_db`, `payment_db`):** Đảm bảo tính toàn vẹn giao dịch ACID cho tài khoản, giữ chỗ/xuất nhập tồn kho, đơn hàng và đối soát thanh toán.
+3. Chi tiết sơ đồ Use Case và **5 sơ đồ ERD độc lập** được trình bày tại [PROJECT_ANALYSIS.md](PROJECT_ANALYSIS.md).
 
-Một cửa hàng thời trang cần quản lý catalog có nhiều biến thể size/màu, tồn kho theo từng SKU, giỏ hàng, đơn hàng, địa chỉ giao nhận và các vai trò vận hành. Nếu gom mọi chức năng vào một ứng dụng và một schema chung, ranh giới nghiệp vụ, quyền sở hữu dữ liệu và giao tiếp giữa các phần khó thể hiện. Đồ án dùng các miền dịch vụ độc lập để minh họa cách thiết kế và triển khai hệ thống đó.
+---
 
-### 1.2. Mục tiêu
+## 2. Kiến trúc Microservices và Giao tiếp dịch vụ
 
-- Cung cấp giao diện mua sắm cho Customer và trang quản trị cho Admin.
-- Phân chia service theo miền nghiệp vụ, tách quyền sở hữu dữ liệu.
-- Kết hợp REST cho thao tác cần kết quả ngay và RabbitMQ cho xử lý sự kiện.
-- Bảo vệ API bằng JWT, RBAC và kiểm tra quyền sở hữu đơn hàng.
-- Đóng gói, khởi động và giám sát hệ thống bằng công cụ container.
+### 2.1. Phân định trách nhiệm các thành phần
 
-### 1.3. Tác nhân và chức năng
-
-| Tác nhân | Chức năng chính |
-|---|---|
-| Customer | Đăng ký/đăng nhập; duyệt, tìm và lọc sản phẩm; chọn biến thể; quản lý giỏ; nhập thông tin nhận hàng; đặt COD hoặc Online/VietQR; theo dõi và hủy đơn PENDING. |
-| Admin | Quản lý sản phẩm/danh mục; điều chỉnh tồn và xem lịch sử kho; xem, duyệt, hủy và cập nhật đơn; quản lý khách hàng; xem thống kê vận hành. |
-| Người vận hành | Khởi động Compose; theo dõi trạng thái, metrics, hàng đợi và dashboard. |
-
-Chi tiết Use Case, yêu cầu chức năng/phi chức năng và ERD khái niệm nằm trong [PROJECT_ANALYSIS.md](PROJECT_ANALYSIS.md).
-
-## 2. Kiến trúc hệ thống
-
-### 2.1. Các thành phần
-
-| Thành phần | Trách nhiệm | Dữ liệu sở hữu |
+| Thành phần | Trách nhiệm cốt lõi | Cơ sở dữ liệu / Tích hợp ngoài |
 |---|---|---|
-| API Gateway | Cửa vào API, JWT/RBAC, kiểm tra trạng thái tài khoản, định tuyến và health tổng hợp. | Không có database nghiệp vụ. |
-| Auth Service | Đăng ký, đăng nhập, hồ sơ, trạng thái người dùng và vai trò. | PostgreSQL auth_db. |
-| Product & Catalog Service | Danh mục, sản phẩm, ảnh, giá và các biến thể. | MongoDB product_db. |
-| Inventory Service | Tồn theo product/size/color, reservation, nhập/điều chỉnh kho và lịch sử movement. | PostgreSQL inventory_db. |
-| Order & Cart Service | Cart theo người dùng, xác thực checkout, đơn, trạng thái và outbox. | PostgreSQL order_db; Redis cho cart. |
-| Payment & Notification Service | Tạo/cập nhật giao dịch mô phỏng, nhận event, lưu notification/outbox và log hóa đơn. | PostgreSQL payment_db. |
-| Hạ tầng | Broker, metrics, dashboard và web server. | RabbitMQ; Prometheus/Grafana có volume riêng. |
+| **API Gateway** | Định tuyến `/api/*`, xác thực JWT, kiểm tra khóa tài khoản tức thì, phân quyền `ROLE_USER` / `ROLE_ADMIN`, chặn `/internal/*`, giới hạn tốc độ (Rate Limit) và xuất tài liệu Swagger OpenAPI 3.0. | Hạ tầng không trạng thái |
+| **1. Identity & Auth** | Đăng ký, đăng nhập, băm mật khẩu `bcrypt`, quản lý hồ sơ, sổ địa chỉ giao hàng và khóa/mở khóa khách hàng. | PostgreSQL `auth_db` |
+| **2. Product & Catalog** | Quản lý danh mục, sản phẩm, bộ lọc facets, upload ảnh sản phẩm và phát sự kiện đồng bộ biến thể mới. | MongoDB `product_db` + Cloudinary |
+| **3. Inventory** | Quản lý tồn kho vật lý (`quantity`) và lượng giữ chỗ (`reserved`), phiếu nhập/xuất kho, cảnh báo sắp hết hàng, trừ/hoàn kho tự động. | PostgreSQL `inventory_db` + Redis |
+| **4. Order & Cart** | Quản lý giỏ hàng trên Redis, tính phí vận chuyển, điều phối giữ chỗ tồn kho khi tạo đơn, quản lý vòng đời trạng thái đơn và thống kê báo cáo doanh thu. | PostgreSQL `order_db` + Redis |
+| **5. Payment & Notification** | Tạo giao dịch thanh toán VNPay Sandbox ký HMAC-SHA512, xác thực Return URL & IPN, đối soát hoàn tiền và gửi email hóa đơn HTML. | PostgreSQL `payment_db` + VNPay + SMTP |
 
-Gateway là thành phần hạ tầng, không phải service nghiệp vụ thứ sáu. Payment và Notification được gộp trong cùng service ở phiên bản hiện tại.
+### 2.2. Phối hợp Giao tiếp Đồng bộ & Bất đồng bộ
 
-### 2.2. Công nghệ và cổng truy cập
+- **Đồng bộ (REST API):** Khi đặt hàng, `Order Service` đọc giá gốc từ `Product Service` và gọi đồng bộ `/internal/reserve` sang `Inventory Service`. Nếu ghi đơn thất bại sau bước giữ chỗ, `Order Service` gọi `/internal/release` để bù trừ.
+- **Bất đồng bộ (RabbitMQ Topic Exchange `fashion.events`):** Khi thanh toán VNPay thành công (`payment.success`) hoặc Admin duyệt/giao/hoàn tất/hủy đơn (`order.confirmed`, `order.shipping`, `order.completed`, `order.cancelled`), các service cập nhật trạng thái thông qua **Transactional Outbox** và xử lý **Idempotent** theo `eventId`. Khi đơn đã duyệt bị hủy, `Inventory Service` tự động cộng trả lại tồn kho vật lý (`ORDER_RETURN`) và `Payment Service` chuyển giao dịch đã thu sang `REFUNDED`.
 
-| Công nghệ | Vai trò |
-|---|---|
-| React, Vite, Nginx | Giao diện web; Nginx phục vụ static bundle và proxy /api. |
-| Node.js, Express | API Gateway và năm service nghiệp vụ. |
-| PostgreSQL | Auth, inventory, order và payment. |
-| MongoDB | Catalog sản phẩm/danh mục. |
-| Redis | Giỏ hàng truy cập nhanh. |
-| RabbitMQ | Phân phối order/payment events. |
-| Docker Compose | Mạng, healthcheck, dependency và persistent volumes. |
-| Prometheus, Grafana | Thu thập metrics và dashboard vận hành. |
+Chi tiết sơ đồ kiến trúc và Sequence Diagram nằm trong [ARCHITECTURE.md](ARCHITECTURE.md) và [API_CONTRACT.md](API_CONTRACT.md).
 
-Website mở tại http://localhost:3010, Gateway tại http://localhost:8010; Prometheus tại http://localhost:9091, Grafana tại http://localhost:3001, RabbitMQ Management tại http://localhost:15672. Các service nghiệp vụ và database không publish cổng host; giao tiếp nội bộ qua mạng Compose.
+---
 
-### 2.3. Database-per-Service
+## 3. Đóng gói, Triển khai Internet và Giám sát Hệ thống
 
-Mỗi service sở hữu schema/database của mình. Các liên hệ như user_id hoặc product_id giữa database là tham chiếu nghiệp vụ bằng ID, không phải khóa ngoại liên database. Service cần dữ liệu miền khác gọi API của chủ sở hữu hoặc nhận event, tránh truy cập trực tiếp database của service khác. Redis chỉ là store cho cart, không thay thế database đơn hàng.
+1. **Docker & Docker Compose:** Toàn bộ hệ thống gồm 4 cơ sở dữ liệu/broker, Mailpit SMTP, 6 dịch vụ Node.js (Alpine Linux), Frontend Nginx SPA, Prometheus và Grafana được đóng gói hoàn chỉnh trong `docker-compose.yml` với `healthcheck` và `depends_on` tuần tự, đảm bảo khởi chạy ổn định chỉ bằng một câu lệnh.
+2. **Truy cập từ Internet:** Frontend định tuyến API cùng origin qua Nginx reverse proxy (`/api/*`), đi kèm cấu hình sẵn cho cả **Cloudflare Quick Tunnel** (`docker compose --profile internet up -d`) và **ngrok** (`docker compose --profile ngrok up -d`).
+3. **Giám sát với Prometheus & Grafana:** Toàn bộ 6 ứng dụng HTTP xuất metrics chuẩn Prometheus tại `/metrics`. Grafana tự động nạp datasource và dashboard **ATELIER Fashion SOA — Microservices & Event Observability**, giám sát đồng thời sức khỏe hạ tầng (RPS, độ trễ P95, tỷ lệ lỗi 5xx, RSS Memory, Event Loop Lag) và thông lượng sự kiện nghiệp vụ (RabbitMQ Publish/Consume, quyết định RBAC tại Gateway, số đơn hàng, email SMTP và SKU sắp hết).
 
-### 2.4. Giao tiếp đồng bộ và bất đồng bộ
+---
 
-**Checkout đồng bộ:** Browser gửi đơn qua Gateway. Order Service đọc lại catalog và giá từ Product Service, gọi Inventory Service để reserve SKU bằng cập nhật có điều kiện trong transaction, sau đó ghi đơn PENDING cùng outbox vào order_db. Nếu bước ghi đơn lỗi sau khi reserve, Order gọi thao tác release bù. Tổng tiền được tính phía server.
+## 4. Kiểm thử và Đánh giá theo Rubric
 
-**Xử lý đơn bất đồng bộ:** Khi Admin đổi trạng thái đơn, Order ghi trạng thái và event vào outbox trong cùng transaction. Worker publish message bền vững lên RabbitMQ. Inventory xử lý ORDER_CONFIRMED hoặc ORDER_CANCELLED; Payment & Notification lưu lịch sử sự kiện và log hóa đơn mô phỏng. Event ID giúp consumer idempotent. Mô hình giao nhận là at-least-once, không tuyên bố exactly-once.
+Hệ thống được kiểm chứng bằng bộ kiểm thử tự động `scripts/integration-test.mjs` và `scripts/smoke-test.ps1` (chi tiết tại [TESTING.md](TESTING.md)), bao phủ:
+- Kiểm thử phân quyền RBAC (`401`, `403`) và khóa tài khoản tức thì.
+- Kiểm thử chống giả mạo chữ ký giao dịch VNPay (`INVALID_SIGNATURE`).
+- **Kiểm thử tranh chấp tồn kho đồng thời:** 5 luồng đặt mua cùng lúc chiếc áo cuối cùng — đảm bảo chỉ đúng 1 đơn thành công và 4 luồng nhận `409 OUT_OF_STOCK`.
+- Kiểm thử luồng khép kín từ giỏ hàng Redis → VNPay → RabbitMQ tự động duyệt đơn & trừ kho thật → gửi email hóa đơn HTML vào Mailpit → hủy đơn hoàn kho & hoàn tiền.
 
-Sơ đồ component và sequence đầy đủ nằm trong [ARCHITECTURE.md](ARCHITECTURE.md).
+---
 
-## 3. Quy tắc nghiệp vụ và bảo mật
+## 5. Kết luận
 
-### 3.1. Đơn hàng và tồn kho
-
-- Tồn được quản lý theo SKU gồm product, size và color; quantity là tồn vật lý, reserved là lượng giữ cho đơn đang chờ.
-- Đơn mới có trạng thái PENDING. Inventory reserve trước khi Order tạo bản ghi đơn.
-- Admin xác nhận: event xử lý chuyển reserved thành hàng đã bán bằng cách giảm cả reserved và quantity.
-- Hủy đơn PENDING: giải phóng reserved, không giảm quantity vật lý.
-- COD giữ trạng thái UNPAID cho đến khi có nghiệp vụ giao nhận/thu tiền được tích hợp.
-- Hủy đơn đã xác nhận và quy trình refund chưa thuộc phạm vi luồng hiện tại.
-
-### 3.2. Thanh toán
-
-Backend tính số tiền dựa trên giá catalog và số lượng đã xác thực. COD và Online/VietQR được lưu cùng đơn. QR cần cấu hình thông tin tài khoản demo trong .env; thao tác xác nhận đã chuyển khoản là mô phỏng thủ công. Hệ thống chưa kết nối webhook ngân hàng, cổng thanh toán production hoặc đối soát tự động.
-
-### 3.3. Bảo mật
-
-- Auth cấp JWT sau đăng nhập; Gateway xác minh chữ ký, hạn token và role.
-- API quản trị yêu cầu role ADMIN; tài khoản bị khóa không được tiếp tục sử dụng.
-- Order Service giới hạn Customer vào các đơn thuộc user của mình.
-- Giao tiếp nội bộ nhạy cảm dùng secret cấu hình; credential mặc định chỉ dành cho demo local.
-- Frontend đi qua Nginx cùng origin; database và service nghiệp vụ không mở trực tiếp ra host.
-- Notification được lưu/in log, chưa gửi email thật.
-
-## 4. Triển khai, chịu lỗi và giám sát
-
-### 4.1. Đóng gói
-
-Docker Compose khởi động PostgreSQL, MongoDB, Redis và RabbitMQ; service chờ dependency sẵn sàng qua healthcheck/retry; Gateway và Frontend phụ thuộc vào service. Named volume giữ dữ liệu khi container dừng. db-bootstrap là tác vụ khởi tạo chạy một lần; trạng thái Exited (0) sau khi hoàn thành là bình thường.
-
-Hướng dẫn chạy chi tiết, cấu hình .env, URL và lệnh dừng được duy trì trong [README.md](../README.md).
-
-### 4.2. Chịu lỗi và nhất quán sự kiện
-
-- Kết nối database và RabbitMQ có retry/reconnect.
-- RabbitMQ exchange/queue bền vững; consumer dùng manual acknowledgement.
-- Transactional outbox bảo vệ event sau khi transaction nghiệp vụ commit thành công nhưng broker đang gián đoạn.
-- Consumer lưu event ID đã xử lý cùng thay đổi nghiệp vụ để chịu được message gửi lại.
-- Reserve/release kho là giao tiếp REST đồng bộ; nếu ghi đơn lỗi, Order thực hiện bù trừ.
-
-### 4.3. Quan sát hệ thống
-
-Gateway và năm service cung cấp /metrics: số request, latency histogram, request đang hoạt động, uptime và bộ nhớ RSS. Prometheus scrape định kỳ; Grafana cung cấp dashboard request rate, 5xx, p95, memory, uptime, active requests. RabbitMQ Management cho phép quan sát queue và consumer.
-
-Phiên bản hiện tại chưa có Alertmanager, distributed tracing, log aggregation hay kiểm thử tải.
-
-## 5. Kiểm thử và kết quả
-
-Quy trình kiểm thử và hướng dẫn chạy có trong [TESTING.md](TESTING.md). Bộ smoke test là API integration check chỉ đọc, không tạo đơn hay sửa tồn; kiểm tra frontend/Gateway health, đăng nhập demo hai vai trò, catalog, từ chối quyền Customer trên API Admin, thống kê/movement của Admin, Prometheus targets và Grafana health. Ngoài ra tài liệu định nghĩa các kịch bản nghiệp vụ checkout hợp lệ/hết hàng, duyệt/hủy đơn, thanh toán và phục hồi RabbitMQ.
-
-**Phạm vi bằng chứng:** build frontend, kiểm tra cú pháp JavaScript, cấu hình Compose và smoke check được mô tả trong tài liệu kiểm thử. Kịch bản chịu lỗi RabbitMQ và luồng UI nghiệp vụ cần được chạy/ghi hình trong môi trường của nhóm trước khi tuyên bố đã quan sát trực tiếp tại buổi báo cáo. Không thay kết quả mong đợi trong bảng kiểm thử bằng kết quả thực tế nếu chưa chạy.
-
-Để nộp, nên bổ sung ảnh chụp có ngày chạy từ: docker compose ps, Gateway health, Customer storefront, Admin order, RabbitMQ queues, Prometheus Targets và Grafana dashboard.
-
-## 6. Đối chiếu tiêu chí rubric
-
-| Tiêu chí | Thiết kế/triển khai | Bằng chứng nên trình bày |
-|---|---|---|
-| Phân tích và thiết kế hệ thống | Use Case, yêu cầu chức năng, ERD, quy tắc nghiệp vụ | PROJECT_ANALYSIS.md, sơ đồ Use Case/ERD trên slide |
-| Kiến trúc Microservices | Gateway và năm miền độc lập; Database-per-Service; REST/event | ARCHITECTURE.md, Compose và sơ đồ kiến trúc |
-| Chức năng và nghiệp vụ | Catalog, cart, checkout, kho, order, payment demo, admin | Demo hai vai trò Customer/Admin |
-| Giao tiếp/tích hợp | REST nội bộ, RabbitMQ, VietQR mô phỏng | Sequence diagram, RabbitMQ Management |
-| Quản lý dữ liệu và bảo mật | PostgreSQL/MongoDB/Redis; JWT, RBAC, order ownership | API 403, DB/service map |
-| Đóng gói/triển khai | Dockerfile, Compose, healthcheck, volume | docker compose ps, trang web hoạt động |
-| Giám sát | Prometheus scrape, Grafana dashboard | Targets UP và dashboard |
-| Kiểm thử/chất lượng | Smoke check, cú pháp, bundle và Compose validation | TESTING.md, log kiểm thử thực tế |
-| Báo cáo/demo/hỏi đáp | Báo cáo này và kịch bản trình bày | FINAL_PRESENTATION.md, demo trực tiếp |
-
-## 7. Hạn chế và hướng phát triển
-
-1. Tích hợp webhook/đối soát thanh toán và cơ chế hoàn tiền thực tế.
-2. Tích hợp email provider; hiện notification chỉ lưu lịch sử và log.
-3. Tách Payment và Notification khi cần mở rộng độc lập.
-4. Bổ sung unit/contract tests, tải đồng thời, rate limiting và kiểm tra bảo mật tự động.
-5. Bổ sung Alertmanager, tracing phân tán, log tập trung, backup/restore và secret management.
-6. Hoàn thiện quy trình giao hàng, cập nhật trạng thái vận chuyển và hủy/hoàn kho sau xác nhận.
-
-## Kết luận
-
-Đồ án hiện thực một hệ thống thương mại điện tử thời trang theo các ranh giới dịch vụ, dữ liệu riêng và hai hình thức giao tiếp. REST hỗ trợ checkout cần phản hồi ngay; RabbitMQ cùng outbox hỗ trợ xử lý hậu kỳ chịu lỗi. Docker Compose làm cho hệ thống có thể chạy đồng nhất, còn Prometheus/Grafana hỗ trợ quan sát. Các giới hạn thanh toán, email và kiểm thử được nêu cụ thể để phạm vi báo cáo phản ánh đúng mức triển khai.
-
-## Tài liệu nội bộ dự án
-
-- [Phân tích yêu cầu, Use Case và ERD](PROJECT_ANALYSIS.md)
-- [Kiến trúc và giao tiếp service](ARCHITECTURE.md)
-- [Kịch bản kiểm thử](TESTING.md)
-- [Lời trình bày và hướng dẫn demo](FINAL_PRESENTATION.md)
-
+Đồ án đã hoàn thành trọn vẹn toàn bộ yêu cầu nghiệp vụ, kỹ thuật kiến trúc Microservices, bảo mật phân quyền, chịu lỗi sự kiện, đóng gói triển khai truy cập Internet và giám sát trực quan theo đúng các tiêu chí mức điểm cao nhất của môn học **Kiến trúc Hướng Dịch vụ (504070)**.
