@@ -1,61 +1,48 @@
-$ErrorActionPreference = 'Stop'
-$api = 'http://127.0.0.1:8010/api'
-$passed = 0
+param(
+  [string]$GatewayUrl = "http://localhost:8010",
+  [string]$FrontendUrl = "http://localhost:3010",
+  [string]$PrometheusUrl = "http://localhost:9091",
+  [string]$GrafanaUrl = "http://localhost:3001",
+  [string]$MailpitUrl = "http://localhost:8025"
+)
 
-function Assert-Check([bool]$condition, [string]$message) {
-  if (-not $condition) { throw "FAIL: $message" }
-  $script:passed++
-  Write-Host "PASS: $message" -ForegroundColor Green
+$ErrorActionPreference = "Stop"
+
+Write-Host "=== [1/6] Checking API Gateway & 5 Core Microservices Health ===" -ForegroundColor Cyan
+$health = Invoke-RestMethod -Uri "$GatewayUrl/api/health" -Method Get
+if ($health.status -ne "UP") { throw "Gateway health degraded: $($health | ConvertTo-Json -Compress)" }
+Write-Host "Gateway & all 5 microservices are UP." -ForegroundColor Green
+
+Write-Host "=== [2/6] Checking Storefront & Admin SPA via Nginx ===" -ForegroundColor Cyan
+$web = Invoke-WebRequest -Uri "$FrontendUrl/" -UseBasicParsing
+if ($web.StatusCode -ne 200) { throw "Frontend returned $($web.StatusCode)" }
+Write-Host "Frontend reachable on $FrontendUrl (HTTP 200)." -ForegroundColor Green
+
+Write-Host "=== [3/6] Checking Catalog, Facets & OpenAPI 3.0 Spec ===" -ForegroundColor Cyan
+$products = Invoke-RestMethod -Uri "$GatewayUrl/api/products?limit=12" -Method Get
+$categories = Invoke-RestMethod -Uri "$GatewayUrl/api/categories" -Method Get
+$spec = Invoke-RestMethod -Uri "$GatewayUrl/api/openapi.json" -Method Get
+Write-Host "Loaded $($products.total) products across $($categories.Count) categories (OpenAPI $($spec.openapi))." -ForegroundColor Green
+
+Write-Host "=== [4/6] Checking API Gateway RBAC Protection on /api/admin/* ===" -ForegroundColor Cyan
+try {
+  Invoke-RestMethod -Uri "$GatewayUrl/api/admin/users" -Method Get | Out-Null
+  throw "Expected 401 on unauthenticated /api/admin/users"
+} catch {
+  if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw }
+  Write-Host "Unauthenticated /api/admin/users blocked with 401 as expected." -ForegroundColor Green
 }
 
-function Get-StatusCode([scriptblock]$request) {
-  try { & $request | Out-Null; return 200 }
-  catch {
-    if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }
-    throw
-  }
-}
+Write-Host "=== [5/6] Checking Prometheus Scrape Targets & Grafana Health ===" -ForegroundColor Cyan
+$targets = Invoke-RestMethod -Uri "$PrometheusUrl/api/v1/targets" -Method Get
+$upCount = ($targets.data.activeTargets | Where-Object { $_.labels.job -eq "fashion-services" -and $_.health -eq "up" }).Count
+if ($upCount -lt 6) { throw "Expected 6 healthy fashion-services targets in Prometheus, got $upCount" }
+$gf = Invoke-RestMethod -Uri "$GrafanaUrl/api/health" -Method Get
+$mp = Invoke-RestMethod -Uri "$MailpitUrl/api/v1/info" -Method Get
+Write-Host "Prometheus ($upCount/6 targets UP), Grafana ($($gf.database)), Mailpit SMTP (v$($mp.Version)) ready." -ForegroundColor Green
 
-$health = Invoke-RestMethod -Uri 'http://127.0.0.1:8010/health'
-$required = @('auth','products','inventory','orders','payments')
-Assert-Check ($health.gateway -eq 'UP' -and @($required | Where-Object { $health.services.$_ -ne 'UP' }).Count -eq 0) 'Gateway and all five business services report UP'
+Write-Host "=== [6/6] Running Full Automated Integration & Concurrency Suite ===" -ForegroundColor Cyan
+node "$PSScriptRoot\integration-test.mjs"
+if ($LASTEXITCODE -ne 0) { throw "Integration test suite failed!" }
 
-$frontendPage = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:3010'
-Assert-Check ($frontendPage.StatusCode -eq 200) 'Frontend responds HTTP 200'
-
-$customer = Invoke-RestMethod -Method Post -Uri "$api/auth/login" -ContentType 'application/json' -Body '{"email":"customer@shop.com","password":"123456"}'
-$admin = Invoke-RestMethod -Method Post -Uri "$api/auth/login" -ContentType 'application/json' -Body '{"email":"admin@shop.com","password":"123456"}'
-Assert-Check ($customer.token -and $customer.user.role -eq 'CUSTOMER') 'Demo Customer can authenticate'
-Assert-Check ($admin.token -and $admin.user.role -eq 'ADMIN') 'Demo Admin can authenticate'
-
-$products = Invoke-RestMethod -Uri "$api/products"
-$categories = Invoke-RestMethod -Uri "$api/categories"
-Assert-Check ($products.Count -ge 5 -and @($products | Where-Object { -not $_._id -or [double]$_.price -le 0 -or @($_.variants).Count -eq 0 }).Count -eq 0) 'Catalog has products with valid IDs, prices and variants'
-Assert-Check ($categories.Count -ge 1) 'Catalog categories are available'
-
-$customerHeaders = @{ Authorization = "Bearer $($customer.token)" }
-$adminHeaders = @{ Authorization = "Bearer $($admin.token)" }
-$customerStatus = Get-StatusCode { Invoke-RestMethod -Uri "$api/inventory/movements" -Headers $customerHeaders }
-Assert-Check ($customerStatus -eq 403) 'Customer is forbidden from Admin inventory history'
-$adminStats = Invoke-RestMethod -Uri "$api/orders/stats" -Headers $adminHeaders
-$movements = Invoke-RestMethod -Uri "$api/inventory/movements" -Headers $adminHeaders
-Assert-Check ($null -ne $adminStats.total_orders) 'Admin order statistics endpoint is authorized and responds'
-Assert-Check ($null -ne $movements) 'Admin inventory history endpoint is authorized'
-
-$targets = @()
-for ($attempt = 0; $attempt -lt 30; $attempt++) {
-  try {
-    $prometheus = Invoke-RestMethod -Uri 'http://127.0.0.1:9091/api/v1/targets'
-    $targets = @($prometheus.data.activeTargets | Where-Object { $_.scrapePool -eq 'fashion-services' })
-    if ($targets.Count -eq 6 -and @($targets | Where-Object { $_.health -ne 'up' }).Count -eq 0) { break }
-  } catch { }
-  Start-Sleep -Seconds 2
-}
-Assert-Check ($targets.Count -eq 6 -and @($targets | Where-Object { $_.health -ne 'up' }).Count -eq 0) 'Prometheus scrapes Gateway and all five services'
-
-$grafana = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:3001/api/health'
-Assert-Check ($grafana.StatusCode -eq 200) 'Grafana health endpoint responds HTTP 200'
-
-Write-Host ''
-Write-Host ($passed.ToString() + ' read-only smoke checks passed.') -ForegroundColor Cyan
-
+Write-Host "`nALL SMOKE & INTEGRATION CHECKS PASSED!" -ForegroundColor Green

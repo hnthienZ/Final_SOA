@@ -1,128 +1,310 @@
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: shop
       POSTGRES_PASSWORD: shop_secret
       POSTGRES_DB: postgres
-    volumes: ["pgdata:/var/lib/postgresql/data", "./backend/infra/init-dbs.sql:/docker-entrypoint-initdb.d/init-dbs.sql:ro"]
-    healthcheck: { test: ["CMD-SHELL", "pg_isready -U shop -d postgres"], interval: 5s, timeout: 3s, retries: 20 }
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backend/infra/init-dbs.sql:/docker-entrypoint-initdb.d/init-dbs.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   db-bootstrap:
     image: postgres:16-alpine
-    environment: { PGPASSWORD: shop_secret }
-    entrypoint: ["sh", "-c", "for db in auth_db inventory_db order_db payment_db; do exists=$$(psql -h postgres -U shop -d postgres -tAc \"SELECT 1 FROM pg_database WHERE datname='$$db'\"); if [ \"$$exists\" != 1 ]; then createdb -h postgres -U shop \"$$db\"; fi; done"]
-    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      PGPASSWORD: shop_secret
+    entrypoint:
+      - sh
+      - -c
+      - >
+        for db in auth_db inventory_db order_db payment_db; do
+          exists=$$(psql -h postgres -U shop -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$$db'");
+          if [ "$$exists" != "1" ]; then createdb -h postgres -U shop "$$db"; fi;
+        done
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   mongo:
     image: mongo:7
-    volumes: ["mongodata:/data/db"]
-    healthcheck: { test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ping:1}).ok"], interval: 5s, timeout: 3s, retries: 20 }
+    restart: unless-stopped
+    volumes:
+      - mongodata:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ping:1}).ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
-    volumes: ["redisdata:/data"]
-    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, timeout: 3s, retries: 20 }
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   rabbitmq:
     image: rabbitmq:3-management-alpine
-    ports: ["127.0.0.1:5672:5672", "127.0.0.1:15672:15672"]
-    environment: { RABBITMQ_DEFAULT_USER: shop, RABBITMQ_DEFAULT_PASS: shop_secret }
-    healthcheck: { test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 5s, timeout: 5s, retries: 20 }
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: shop
+      RABBITMQ_DEFAULT_PASS: shop_secret
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:v1.22
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
   auth-service:
+    build:
+      context: ./backend
+      dockerfile: services/auth-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: 8001
+      DATABASE_URL: postgres://shop:shop_secret@postgres:5432/auth_db
+      JWT_SECRET: ${JWT_SECRET:-atelier_soa_jwt_secret_change_in_prod}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-bootstrap:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 20s
-    build: ./backend/services/auth-service
-    environment: { PORT: 8001, DATABASE_URL: postgres://shop:shop_secret@postgres:5432/auth_db, JWT_SECRET: local_demo_change_me }
-    depends_on: { postgres: { condition: service_healthy }, db-bootstrap: { condition: service_completed_successfully } }
+
   product-service:
+    build:
+      context: ./backend
+      dockerfile: services/product-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: 8002
+      MONGO_URL: mongodb://mongo:27017/product_db
+      RABBIT_URL: amqp://shop:shop_secret@rabbitmq:5672
+      UPLOAD_DIR: /data/uploads
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
+    volumes:
+      - uploaddata:/data/uploads
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8002/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 20s
-    build: ./backend/services/product-service
-    environment: { PORT: 8002, MONGO_URL: mongodb://mongo:27017/product_db }
-    depends_on: { mongo: { condition: service_healthy } }
+
   inventory-service:
+    build:
+      context: ./backend
+      dockerfile: services/inventory-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: 8003
+      DATABASE_URL: postgres://shop:shop_secret@postgres:5432/inventory_db
+      REDIS_URL: redis://redis:6379
+      RABBIT_URL: amqp://shop:shop_secret@rabbitmq:5672
+      PRODUCT_URL: http://product-service:8002
+      INTERNAL_SECRET: ${INTERNAL_SECRET:-atelier_soa_internal_service_secret}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-bootstrap:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8003/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 20s
-    build: ./backend/services/inventory-service
-    environment: { PORT: 8003, DATABASE_URL: postgres://shop:shop_secret@postgres:5432/inventory_db, RABBIT_URL: amqp://shop:shop_secret@rabbitmq:5672, PRODUCT_URL: http://product-service:8002 }
-    depends_on: { postgres: { condition: service_healthy }, db-bootstrap: { condition: service_completed_successfully }, rabbitmq: { condition: service_healthy }, product-service: { condition: service_started } }
+
   order-service:
+    build:
+      context: ./backend
+      dockerfile: services/order-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: 8004
+      DATABASE_URL: postgres://shop:shop_secret@postgres:5432/order_db
+      REDIS_URL: redis://redis:6379
+      RABBIT_URL: amqp://shop:shop_secret@rabbitmq:5672
+      INVENTORY_URL: http://inventory-service:8003
+      PRODUCT_URL: http://product-service:8002
+      INTERNAL_SECRET: ${INTERNAL_SECRET:-atelier_soa_internal_service_secret}
+      PAYMENT_TIMEOUT_MINUTES: ${PAYMENT_TIMEOUT_MINUTES:-30}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-bootstrap:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8004/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 20s
-    build: ./backend/services/order-service
-    environment: { PORT: 8004, DATABASE_URL: postgres://shop:shop_secret@postgres:5432/order_db, RABBIT_URL: amqp://shop:shop_secret@rabbitmq:5672, INVENTORY_URL: http://inventory-service:8003, PRODUCT_URL: http://product-service:8002, JWT_SECRET: local_demo_change_me, REDIS_URL: redis://redis:6379, INTERNAL_SECRET: demo_internal_secret }
-    depends_on: { postgres: { condition: service_healthy }, db-bootstrap: { condition: service_completed_successfully }, rabbitmq: { condition: service_healthy }, redis: { condition: service_healthy }, inventory-service: { condition: service_started } }
+
   payment-service:
+    build:
+      context: ./backend
+      dockerfile: services/payment-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: 8006
+      DATABASE_URL: postgres://shop:shop_secret@postgres:5432/payment_db
+      RABBIT_URL: amqp://shop:shop_secret@rabbitmq:5672
+      ORDER_URL: http://order-service:8004
+      INTERNAL_SECRET: ${INTERNAL_SECRET:-atelier_soa_internal_service_secret}
+      VNPAY_TMN_CODE: ${VNPAY_TMN_CODE:-}
+      VNPAY_HASH_SECRET: ${VNPAY_HASH_SECRET:-}
+      VNPAY_URL: ${VNPAY_URL:-https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
+      VIETQR_BANK_BIN: ${VIETQR_BANK_BIN:-}
+      VIETQR_ACCOUNT_NO: ${VIETQR_ACCOUNT_NO:-}
+      VIETQR_ACCOUNT_NAME: ${VIETQR_ACCOUNT_NAME:-}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-"ATELIER Fashion <no-reply@atelier.local>"}
+      SMTP_DEMO_REDIRECT: ${SMTP_DEMO_REDIRECT:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-bootstrap:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8006/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 20s
-    build: ./backend/services/payment-service
-    environment: { PORT: 8006, DATABASE_URL: postgres://shop:shop_secret@postgres:5432/payment_db, RABBIT_URL: amqp://shop:shop_secret@rabbitmq:5672, ORDER_URL: http://order-service:8004, INTERNAL_SECRET: demo_internal_secret, VIETQR_BANK_BIN: "${VIETQR_BANK_BIN:-}", VIETQR_ACCOUNT_NO: "${VIETQR_ACCOUNT_NO:-}", VIETQR_ACCOUNT_NAME: "${VIETQR_ACCOUNT_NAME:-}" }
-    depends_on: { postgres: { condition: service_healthy }, db-bootstrap: { condition: service_completed_successfully }, rabbitmq: { condition: service_healthy } }
+
   api-gateway:
+    build:
+      context: ./backend
+      dockerfile: services/api-gateway/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8010:8000"
+    environment:
+      PORT: 8000
+      JWT_SECRET: ${JWT_SECRET:-atelier_soa_jwt_secret_change_in_prod}
+      AUTH_URL: http://auth-service:8001
+      PRODUCT_URL: http://product-service:8002
+      INVENTORY_URL: http://inventory-service:8003
+      ORDER_URL: http://order-service:8004
+      PAYMENT_URL: http://payment-service:8006
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 20s
-    build: ./backend/services/api-gateway
-    ports: ["127.0.0.1:8010:8000"]
-    environment: { PORT: 8000, JWT_SECRET: local_demo_change_me, AUTH_URL: http://auth-service:8001, PRODUCT_URL: http://product-service:8002, INVENTORY_URL: http://inventory-service:8003, ORDER_URL: http://order-service:8004, PAYMENT_URL: http://payment-service:8006 }
-    depends_on:
-      auth-service: { condition: service_healthy }
-      product-service: { condition: service_healthy }
-      inventory-service: { condition: service_healthy }
-      order-service: { condition: service_healthy }
-      payment-service: { condition: service_healthy }
+
   frontend:
     build: ./frontend
-    ports: ["127.0.0.1:3010:80"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3010:80"
+    depends_on:
+      api-gateway:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 10s
-    depends_on:
-      api-gateway: { condition: service_healthy }
+
   prometheus:
     image: prom/prometheus:v3.2.1
-    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=7d"]
-    ports: ["127.0.0.1:9091:9090"]
-    volumes: ["./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro", "promdata:/prometheus"]
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=7d"
+    ports:
+      - "127.0.0.1:9091:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
     depends_on:
-      api-gateway: { condition: service_healthy }
-      auth-service: { condition: service_healthy }
-      product-service: { condition: service_healthy }
-      inventory-service: { condition: service_healthy }
-      order-service: { condition: service_healthy }
-      payment-service: { condition: service_healthy }
+      api-gateway:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "/bin/prometheus", "--version"]
       interval: 30s
       timeout: 5s
       retries: 3
+
   grafana:
     image: grafana/grafana:11.5.2
-    ports: ["127.0.0.1:3001:3000"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3000"
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-atelier_local_admin}
@@ -131,16 +313,36 @@ services:
       - grafanadata:/var/lib/grafana
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
-    depends_on: [prometheus]
+    depends_on:
+      - prometheus
+
+  # Giải pháp 1 truy cập từ Internet không cần đăng ký tài khoản: Cloudflare Quick Tunnel
   cloudflared:
     image: cloudflare/cloudflared:latest
     command: ["tunnel", "--no-autoupdate", "--url", "http://frontend:80"]
     profiles: ["internet"]
     depends_on:
-      frontend: { condition: service_healthy }
+      frontend:
+        condition: service_healthy
+
+  # Giải pháp 2 truy cập từ Internet qua ngrok (cần NGROK_AUTHTOKEN trong .env)
+  ngrok:
+    image: ngrok/ngrok:latest
+    command: ["http", "frontend:80"]
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
+    ports:
+      - "127.0.0.1:4040:4040"
+    profiles: ["ngrok"]
+    depends_on:
+      frontend:
+        condition: service_healthy
+
 volumes:
   pgdata: {}
   mongodata: {}
   redisdata: {}
+  rabbitdata: {}
+  uploaddata: {}
   promdata: {}
   grafanadata: {}

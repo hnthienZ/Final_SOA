@@ -1,159 +1,86 @@
-# Báo cáo cuối kỳ và kịch bản bảo vệ
+# Nội Dung Slide Thuyết Trình, Kịch Bản Demo Trực Tiếp & Vấn Đáp
 
-Tài liệu này là khung trình bày và kịch bản demo bám theo mã nguồn hiện tại. Hãy thay tên sinh viên, MSSV, nhóm và thời lượng theo yêu cầu của lớp. Không trình bày các phần được ghi là giới hạn như tính năng production.
+Tài liệu này được thiết kế bám sát đề cương 6 tuần và phiếu chấm điểm cuối kỳ môn **Kiến trúc Hướng Dịch vụ (504070)** để nhóm tự tin thuyết trình đạt điểm tối đa.
 
-## 1. Tóm tắt đồ án
+---
 
-**Đề tài:** Xây dựng hệ thống bán lẻ thời trang trực tuyến theo SOA/Microservices.
+## Phần 1 — Cấu trúc Slide thuyết trình (8–10 phút)
 
-**Mục tiêu:** Tách các miền nghiệp vụ thành service có trách nhiệm và dữ liệu riêng; cung cấp luồng mua hàng Customer, quản trị Admin, tích hợp đồng bộ REST và bất đồng bộ RabbitMQ; đóng gói bằng Docker Compose và theo dõi bằng Prometheus/Grafana.
+### Slide 1: Giới thiệu đề tài & Bài toán thực tế
+- **Đề tài:** Hệ thống Bán lẻ Thời trang trực tuyến **ATELIER** theo kiến trúc SOA / Microservices.
+- **Hai đối tượng & hai giao diện tách biệt:**
+  - **Storefront UI (`/`)** cho Khách hàng: trải nghiệm mua sắm thời trang hiện đại.
+  - **Admin Dashboard (`/admin`)** cho Quản trị viên: vận hành sản phẩm, kho SKU, đơn hàng, đối soát và báo cáo doanh thu.
+- **Điểm nhấn SOA:** Tách luồng đọc danh mục tải cao (MongoDB + Redis) khỏi luồng giao dịch đơn hàng & tồn kho nhất quán cao (PostgreSQL + RabbitMQ).
 
-**Phạm vi kỹ thuật đã triển khai:** React + Nginx; API Gateway; năm service nghiệp vụ Auth, Product, Inventory, Order & Cart, Payment & Notification; PostgreSQL, MongoDB, Redis, RabbitMQ; Prometheus và Grafana.
+### Slide 2: Kiến trúc phân rã 5 Core Microservices & Polyglot Persistence
+- Trình chiếu sơ đồ kiến trúc từ `docs/ARCHITECTURE.md`.
+- Nhấn mạnh: **API Gateway** là lớp định tuyến và bảo vệ tập trung (`JWT` + `RBAC ROLE_USER / ROLE_ADMIN`), đứng trước **5 Core Services độc lập**, mỗi service sở hữu một database riêng (4 PostgreSQL DB + 1 MongoDB + Redis), tuyệt đối không truy vấn chéo database.
 
-**Lưu ý về cách gọi:** API Gateway là lớp hạ tầng, không tính là một miền nghiệp vụ. Payment và Notification hiện được gộp trong một service. Đây là năm service nghiệp vụ đúng theo mã nguồn; không nói hệ thống có sáu service nghiệp vụ độc lập.
+### Slide 3: Luồng giao tiếp tiêu biểu 1 — Đồng bộ REST (Đặt hàng & Giữ chỗ chống Oversell)
+- Trình chiếu Sequence Diagram đặt hàng.
+- Giải thích: Khi khách bấm **Đặt hàng**, `Order Service` đọc lại giá chuẩn từ `Product Service`, sau đó gọi đồng bộ `/internal/reserve` sang `Inventory Service`. `Inventory` sắp xếp khóa SKU và dùng `SELECT ... FOR UPDATE` trong transaction để giữ chỗ — ngăn chặn triệt để trường hợp 2 khách hàng cùng đặt mua chiếc áo cuối cùng. Nếu ghi đơn lỗi, hệ thống tự gọi `/internal/release` để bù trừ.
 
-## 2. Gợi ý nội dung slide và lời trình bày (8–10 phút)
+### Slide 4: Luồng giao tiếp tiêu biểu 2 — Bất đồng bộ RabbitMQ (Thanh toán / Duyệt đơn → Trừ kho & Gửi Mail)
+- Trình chiếu Sequence Diagram sự kiện bất đồng bộ.
+- Giải thích: Khi khách thanh toán thành công trên cổng **VNPay Sandbox (ký HMAC-SHA512)** hoặc Admin bấm **Duyệt đơn**, sự kiện `order.confirmed` được ghi qua **Transactional Outbox** và phát lên RabbitMQ exchange `fashion.events`.
+  - `Inventory Service` nhận sự kiện (idempotent theo `eventId`) → tự động trừ kho vật lý.
+  - `Payment & Notification Service` nhận sự kiện → gửi **email hóa đơn HTML** qua SMTP tới khách hàng.
+- Khi đơn bị hủy (bởi khách hoặc Admin), sự kiện `order.cancelled` tự động giải phóng giữ chỗ hoặc hoàn trả tồn kho vật lý và chuyển giao dịch VNPay sang `REFUNDED`.
 
-### Slide 1 — Bài toán và mục tiêu (45 giây)
+### Slide 5: Triển khai Docker Compose, Mở Internet & Giám sát Prometheus/Grafana
+- Toàn bộ hạ tầng + services đóng gói bằng Docker Compose có `healthcheck` và persistent volumes.
+- Mở truy cập công khai từ Internet qua **Cloudflare Quick Tunnel** hoặc **ngrok**.
+- **Prometheus** thu thập metrics 15s/lần từ cả 6 HTTP apps; **Grafana Dashboard** trực quan hóa RPS, độ trễ P95, tỷ lệ lỗi 5xx, bộ nhớ RSS, thông lượng sự kiện RabbitMQ và quyết định phân quyền tại Gateway.
 
-> Nhóm em xây dựng cửa hàng thời trang trực tuyến có hai vai trò Customer và Admin. Mục tiêu của đồ án không chỉ là làm giao diện mua hàng mà là thể hiện kiến trúc hướng dịch vụ: tách miền nghiệp vụ, dữ liệu riêng, giao tiếp qua REST và sự kiện, đồng thời có thể triển khai và giám sát bằng Docker.
+---
 
-Nêu nhanh các use case: khách tìm/lọc sản phẩm, chọn biến thể, đặt hàng và theo dõi; quản trị viên quản lý catalog, tồn kho và xử lý đơn.
+## Phần 2 — Kịch bản Demo trực tiếp trên máy (5–7 phút)
 
-### Slide 2 — Phân tích và thiết kế (1 phút)
-
-Trình bày tác nhân Customer/Admin, các yêu cầu chức năng chính, ERD khái niệm và bảng đối chiếu yêu cầu với service. Dẫn chiếu [PROJECT_ANALYSIS.md](PROJECT_ANALYSIS.md).
-
-> Mỗi service sở hữu dữ liệu của miền mình. Các ID như productId và userId được dùng làm tham chiếu nghiệp vụ giữa service; không tạo khóa ngoại xuyên database. Nhờ vậy các miền không truy vấn trực tiếp cơ sở dữ liệu của nhau.
-
-### Slide 3 — Kiến trúc và trách nhiệm service (1 phút)
-
-Chiếu sơ đồ ở [ARCHITECTURE.md](ARCHITECTURE.md), giải thích Gateway, năm service nghiệp vụ, từng database và hạ tầng.
-
-> Gateway là cửa vào chung, xác thực JWT, áp dụng quyền và định tuyến. Auth quản lý tài khoản; Product quản lý catalog; Inventory là nguồn dữ liệu chuẩn về SKU và tồn; Order quản lý giỏ/đơn; Payment quản lý giao dịch mô phỏng và lịch sử notification. PostgreSQL phù hợp dữ liệu giao dịch; MongoDB linh hoạt cho thuộc tính catalog; Redis phục vụ truy cập giỏ nhanh.
-
-### Slide 4 — REST checkout và tính nhất quán tồn kho (1 phút)
-
-Đi theo sequence checkout trong tài liệu kiến trúc.
-
-> Khi khách đặt hàng, Order kiểm tra lại sản phẩm và giá từ Product Service, không tin giá do trình duyệt gửi. Order gọi Inventory đồng bộ để giữ chỗ SKU bằng cập nhật có điều kiện trong transaction. Chỉ sau khi giữ chỗ thành công, Order mới ghi đơn PENDING. Nếu ghi đơn lỗi, hệ thống gọi bù để giải phóng giữ chỗ. Cách này giúp từ chối khi hết hàng và giảm nguy cơ bán vượt tồn.
-
-### Slide 5 — RabbitMQ, outbox và chịu lỗi (1 phút)
-
-> Khi đơn được duyệt hoặc hủy, trạng thái và sự kiện được ghi cùng transaction vào outbox. Worker publish message bền vững lên RabbitMQ. Inventory xử lý trừ hoặc hoàn phần giữ chỗ; Payment & Notification lưu lịch sử và ghi hóa đơn mô phỏng. Consumer xác nhận message sau khi xử lý, reconnect khi broker gián đoạn, và eventId giúp bỏ qua sự kiện xử lý lặp. Đây là giao nhận at-least-once kết hợp xử lý idempotent, không phải cam kết exactly-once.
-
-Chiếu RabbitMQ Management và chỉ ra queue, số consumer và message nếu có.
-
-### Slide 6 — Bảo mật và phân quyền (45 giây)
-
-> Người dùng đăng nhập nhận JWT. Gateway xác thực token, kiểm tra trạng thái tài khoản và role; thao tác quản trị yêu cầu ADMIN. Order còn kiểm tra quyền sở hữu khi khách xem hoặc hủy đơn. Các database và service nghiệp vụ không mở cổng trực tiếp ra máy host; trình duyệt gọi Gateway qua đường dẫn cùng origin.
-
-Có thể minh họa customer gọi API Admin nhận HTTP 403 bằng smoke test.
-
-### Slide 7 — Triển khai và giám sát (1 phút)
-
-> Docker Compose khởi động database, broker và cache trước; các service có health check/retry; Gateway và frontend khởi động sau khi các dependency sẵn sàng. Volume giữ dữ liệu khi container dừng. Prometheus scrape metrics HTTP của Gateway và năm service; Grafana hiển thị request rate, lỗi 5xx, p95 latency, memory, uptime và active requests.
-
-Mở Grafana dashboard và Prometheus Targets. Nhắc dashboard cần có sáu target UP: Gateway cùng năm service nghiệp vụ.
-
-### Slide 8 — Kết luận và giới hạn (45 giây)
-
-> Đồ án thể hiện phân tách service, database-per-service, giao tiếp đồng bộ và bất đồng bộ, phân quyền, container hóa và quan sát hệ thống. Thanh toán VietQR hiện tạo mã theo tổng tiền và xác nhận thủ công để demo, chưa đối soát webhook ngân hàng. Notification được lưu và ghi console, chưa gửi email thật. Các bước tiếp theo là tích hợp cổng thanh toán/email thật, bổ sung alerting, tracing, unit test và kiểm thử tải.
-
-## 3. Flow demo trực tiếp (5–7 phút)
-
-### Chuẩn bị
-
-1. Mở Docker Desktop và PowerShell tại thư mục có `docker-compose.yml`.
-2. Kiểm tra stack:
-
-   ```powershell
-   docker compose ps
-   ```
-
-   Chờ các database, RabbitMQ, Redis, service, Gateway và Frontend ở trạng thái healthy/running. `db-bootstrap` có thể `Exited (0)` vì là tác vụ chạy một lần.
-
-3. Mở các trang: [Cửa hàng](http://localhost:3010), [Gateway health](http://localhost:8010/health), [RabbitMQ](http://localhost:15672), [Prometheus Targets](http://localhost:9091/targets), [Grafana](http://localhost:3001).
-4. Đăng nhập demo: Customer `customer@shop.com` / `123456`; Admin `admin@shop.com` / `123456`. Dùng cửa sổ thường cho Customer và cửa sổ ẩn danh cho Admin để giữ hai phiên độc lập.
-5. Chọn một SKU đang còn hàng. Đơn demo sẽ tạo dữ liệu thật trong volume; xác nhận đơn sẽ làm giảm tồn kho. Không dùng `docker compose down -v` khi cần giữ dữ liệu.
-
-### Trình tự demo
-
-| Bước | Thao tác | Giải thích cho giảng viên |
-|---|---|---|
-| 1 | Mở cửa hàng, tìm/lọc sản phẩm, mở chi tiết, chọn màu/size còn hàng | Catalog do Product Service cung cấp; số lượng SKU đến từ Inventory. |
-| 2 | Thêm giỏ, mở checkout, nhập người nhận/địa chỉ/số điện thoại, chọn COD | Cart theo tài khoản; checkout gửi thông tin giao hàng và lựa chọn thanh toán. |
-| 3 | Đặt đơn và mở trang theo dõi | Gateway định tuyến; Order xác thực giá và biến thể, gọi Inventory giữ hàng; đơn mới ở PENDING. |
-| 4 | Trong cửa sổ Admin mở danh sách đơn, duyệt đơn | Gateway kiểm tra ADMIN; Order cập nhật trạng thái và ghi event vào outbox. |
-| 5 | Mở RabbitMQ và log service | Event được giao cho Inventory và Payment & Notification; tồn kho chuyển từ reserved sang đã bán, notification/hóa đơn mô phỏng được ghi. |
-| 6 | Mở Grafana dashboard/Prometheus Targets | Chỉ ra metrics và các service đang được scrape. |
-| 7 (tùy chọn) | Tạo đơn Online/VietQR | QR chứa số tiền order authoritative; thao tác “đã thanh toán” hiện là mô phỏng thủ công, không phải xác nhận từ ngân hàng. |
-
-**Khuyến nghị demo:** Chạy một đơn COD trước để thể hiện đơn hàng, quyền Admin và event. VietQR chỉ trình bày nếu cấu hình `.env` đã có thông tin ngân hàng demo; không cần nhập thông tin ngân hàng thật.
-
-### Demo dự phòng nếu giao diện gặp lỗi
-
-- Dùng `GET http://localhost:8010/health` để chứng minh Gateway và service health.
-- Dùng `GET http://localhost:8010/api/products` để chứng minh API catalog.
-- Chạy smoke check chỉ đọc API:
-
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File .\scripts\smoke-test.ps1
-  ```
-
-- Mở Grafana và RabbitMQ để trình bày phần quan sát/tích hợp. Không khởi động lại hoặc xóa volume ngay giữa buổi demo.
-
-## 4. Sơ đồ luồng nghiệp vụ rút gọn
-
-```text
-Customer UI
-  -> API Gateway (JWT/RBAC)
-  -> Order Service
-      -> Product Service: xác minh sản phẩm/giá/biến thể (REST)
-      -> Inventory Service: reserve SKU (REST + transaction)
-      -> order_db: ghi PENDING + outbox
-  <- trả đơn PENDING
-
-Admin UI -> Gateway (ADMIN) -> Order Service
-  -> order_db: cập nhật trạng thái + outbox trong cùng transaction
-  -> RabbitMQ (persistent event)
-      -> Inventory Service: xác nhận bán hoặc giải phóng giữ chỗ
-      -> Payment & Notification: lưu notification, ghi hóa đơn mô phỏng
+### Chuẩn bị trước giờ lên bảng
+```powershell
+docker compose up -d --build
+powershell -ExecutionPolicy Bypass -File .\scripts\smoke-test.ps1
 ```
+Mở sẵn các tab trình duyệt:
+1. **Storefront (Cửa sổ thường):** <http://localhost:3010> (Đăng nhập `customer@shop.com` / `123456`)
+2. **Admin Dashboard (Cửa sổ ẩn danh):** <http://localhost:3010/admin> (Đăng nhập `admin@shop.com` / `123456`)
+3. **Hộp thư Email Mailpit:** <http://localhost:8025>
+4. **Swagger API Contract:** <http://localhost:8010/api/docs>
+5. **RabbitMQ Management:** <http://localhost:15672> (`shop` / `shop_secret`)
+6. **Grafana Dashboard:** <http://localhost:3001> (`admin` / `atelier_local_admin`)
 
-## 5. Câu hỏi phản biện thường gặp
+### 6 Bước trình diễn mạch lạc
 
-**Vì sao không dùng một database chung?** Mỗi service cần sở hữu và thay đổi schema độc lập. Service khác gọi API hoặc nhận event thay vì đọc trực tiếp dữ liệu nội bộ; trade-off là phải xử lý nhất quán phân tán.
+1. **Trải nghiệm Khách hàng & Giỏ hàng Redis (1 phút):**
+   - Trên Storefront, lọc sản phẩm theo **Danh mục / Size / Màu sắc**, mở trang chi tiết sản phẩm chỉ ra dòng trạng thái **"Còn X sản phẩm"** (lấy từ `Inventory Service` có cache Redis).
+   - Chọn màu + size, thêm vào giỏ hàng (lưu tức thời trên Redis).
+2. **Luồng khép kín Thanh toán VNPay Sandbox → Tự động trừ kho & Nhận Email (2 phút):**
+   - Vào **Thanh toán**, chọn địa chỉ từ sổ địa chỉ, chọn **Cổng thanh toán VNPay Sandbox**, bấm **Đặt hàng**.
+   - Trên màn hình cổng VNPay Sandbox, chọn ngân hàng **NCB**, bấm **Xác nhận thanh toán (00)** → hệ thống xác thực chữ ký `HMAC-SHA512`, báo thanh toán thành công!
+   - Mở chi tiết đơn hàng: chỉ ra trạng thái đơn đã tự động chuyển sang **Đã xác nhận (`CONFIRMED`)** và **Đã thanh toán (`PAID`)** nhờ sự kiện RabbitMQ.
+   - Chuyển sang tab **Mailpit (`:8025`)**: mở ngay bức email HTML **`[ATELIER] Hóa đơn xác nhận đơn hàng`** vừa được gửi tự động!
+3. **Nghiệp vụ Quản trị & Hoàn kho khi Hủy đơn (1.5 phút):**
+   - Sang cửa sổ **Admin Dashboard (`/admin`)**: chiếu trang **Tổng quan & Báo cáo doanh thu**, trang **Kho hàng** (chỉ ra lịch sử `ORDER_COMMIT` vừa trừ kho), sau đó lập nhanh 1 **Phiếu nhập kho**.
+   - Vào **Quản lý đơn hàng**, thử bấm **Hủy đơn** trên đơn vừa xác nhận → quay lại **Kho hàng** chỉ ra dòng `ORDER_RETURN` đã tự động cộng trả lại số lượng vào kho và trang **Đối soát thanh toán** đã chuyển sang `REFUNDED`!
+4. **Chứng minh Tranh chấp tồn kho & Bảo mật RBAC (1 phút):**
+   - Chạy trực tiếp `node .\scripts\integration-test.mjs` trên terminal (chỉ mất vài giây): chỉ cho giảng viên thấy bài test **5 khách hàng cùng đặt mua chiếc áo cuối cùng** (`1 đơn 201`, `4 đơn 409 OUT_OF_STOCK`) và bài test chặn quyền `/api/admin/*` (`403`).
+5. **Giám sát Prometheus & Grafana + Truy cập Internet (1 phút):**
+   - Mở **Grafana (`:3001`)** chiếu biểu đồ Request Rate, P95 Latency, RabbitMQ Events và Gateway RBAC vừa nhảy số theo thao tác demo.
+   - (Nếu giảng viên yêu cầu xem qua điện thoại/Internet): chạy `docker compose --profile internet up -d` và đọc URL `https://....trycloudflare.com` từ `docker compose logs cloudflared`.
 
-**Vì sao checkout dùng REST nhưng duyệt đơn dùng RabbitMQ?** Checkout cần kết quả giữ hàng ngay để trả thành công hoặc từ chối cho khách. Sau khi Admin đổi trạng thái, cập nhật kho và notification có thể xử lý bất đồng bộ, giảm phụ thuộc trực tiếp giữa các consumer.
+---
 
-**Outbox giải quyết vấn đề gì?** Nếu ghi order thành công nhưng broker tắt, event vẫn nằm trong database và được publish lại sau khi broker phục hồi. Outbox không biến toàn hệ thống thành transaction phân tán.
+## Phần 3 — Bộ câu hỏi & Đáp án Vấn đáp chuyên sâu
 
-**Có đảm bảo message chỉ xử lý đúng một lần không?** Không. RabbitMQ và outbox theo hướng at-least-once; consumer ghi eventId đã xử lý cùng thay đổi dữ liệu để việc nhận lại không áp dụng nghiệp vụ lần nữa.
+**Câu 1: Tại sao nhóm dùng cả PostgreSQL, MongoDB và Redis thay vì một hệ quản trị CSDL duy nhất?**  
+> *Trả lời:* Đây là nguyên lý **Polyglot Persistence** trong Microservices. Quần áo thời trang có nhiều thuộc tính mô tả và mảng biến thể `size × màu` thay đổi linh hoạt, tần suất đọc/lọc rất cao nên **MongoDB** phù hợp nhất. Giỏ hàng có tần suất thêm/sửa liên tục và mang tính tạm thời nên dùng **Redis** để đạt độ trễ dưới vài mili-giây. Ngược lại, đơn hàng, tồn kho và thanh toán đòi hỏi ràng buộc toàn vẹn giao dịch ACID và khóa dòng chống tranh chấp nên dùng **PostgreSQL** riêng biệt cho từng service.
 
-**Nếu tạo đơn thành công nhưng bị lỗi giữa các service?** Reservation xảy ra trước; nếu ghi order thất bại thì Order gọi release bù. Nếu broker gián đoạn sau khi trạng thái commit, outbox giữ event để gửi sau.
+**Câu 2: Hai khách hàng bấm đặt mua chiếc áo cuối cùng cùng một thời điểm thì hệ thống xử lý thế nào để không bị âm kho?**  
+> *Trả lời:* `Order Service` gọi đồng bộ `/internal/reserve` sang `Inventory Service`. Bên trong một transaction PostgreSQL, `Inventory` sắp xếp danh sách SKU theo thứ tự khóa cố định (tránh deadlock) và thực thi `SELECT quantity, reserved FROM stock WHERE ... FOR UPDATE`. Database tuần tự hóa hai giao dịch trên cùng dòng SKU đó: request đầu tiên thấy `quantity - reserved = 1` nên giữ chỗ thành công; request thứ hai ngay sau đó thấy `available = 0` nên nhận lỗi `409 OUT_OF_STOCK` ngay lập tức.
 
-**Giá và số lượng có tin từ trình duyệt không?** Không. Backend đọc giá/biến thể từ Product Service và tồn khả dụng từ Inventory. Cập nhật kho có điều kiện và khóa transaction.
+**Câu 3: Điều gì xảy ra nếu Admin bấm Duyệt đơn đúng lúc RabbitMQ bị sập?**  
+> *Trả lời:* Nhóm áp dụng mẫu **Transactional Outbox**. Khi Admin duyệt đơn, `Order Service` ghi `status = 'CONFIRMED'` và chèn bản ghi sự kiện vào bảng `outbox` trong **cùng một transaction của `order_db`**, nên thao tác của Admin vẫn thành công mà không làm mất sự kiện. Ngay khi RabbitMQ khởi động lại, tiến trình `Outbox Dispatcher` quét các dòng `published_at IS NULL` và đẩy bù sự kiện lên broker dùng `ConfirmChannel`. Ở chiều ngược lại, các consumer lưu `event_id` vào bảng `processed_events` để nếu nhận lại message cũng không bao giờ trừ kho hay gửi mail lặp lần hai.
 
-**Thanh toán QR đã nối ngân hàng chưa?** Chưa. Đây là VietQR để trình diễn thông tin chuyển khoản và số tiền; xác nhận thanh toán được thao tác thủ công. Chưa có webhook/đối soát ngân hàng.
-
-**Notification đã gửi email chưa?** Chưa. Service lưu lịch sử notification và in nội dung hóa đơn ra log; có thể tích hợp SMTP/provider ở giai đoạn sau.
-
-**Hệ thống đang giám sát gì?** Prometheus thu request count, latency histogram, active requests, uptime và RSS memory từ Gateway và năm service. Grafana trực quan các chỉ số; hiện chưa cấu hình Alertmanager, tracing phân tán hay log aggregation.
-
-## 6. Checklist trước ngày bảo vệ
-
-- [ ] Điền tên thành viên, MSSV, mã nhóm và phân công đóng góp vào báo cáo chính thức.
-- [ ] Chụp ảnh thật từ hệ thống: storefront, checkout/order, màn hình Admin, RabbitMQ queues, Grafana dashboard, Prometheus targets.
-- [ ] Kiểm tra một lần đăng nhập Customer và Admin, tạo một đơn SKU có tồn, duyệt đơn và xem notification.
-- [ ] Xác nhận sáu target Prometheus UP và các container cần demo đang chạy.
-- [ ] Chuẩn bị slide có sơ đồ kiến trúc, ERD, sequence checkout, sequence event, bảng đối chiếu rubric và giới hạn hệ thống.
-- [ ] Dùng dữ liệu demo, không công khai `.env`, secret, hay thông tin tài khoản ngân hàng cá nhân.
-- [ ] Không xóa volume trước buổi bảo vệ; nếu cần dữ liệu sạch, tạo trước một môi trường demo riêng.
-
-## 7. Tài liệu liên quan
-
-- [Phân tích yêu cầu, Use Case và ERD](PROJECT_ANALYSIS.md)
-- [Kiến trúc service và luồng tích hợp](ARCHITECTURE.md)
-- [Kiểm thử và xác minh](TESTING.md)
-- [Hướng dẫn chạy dự án](../README.md)
+**Câu 4: API Gateway bảo vệ các service phía sau như thế nào? Người dùng có thể giả mạo header `x-user-role: ADMIN` không?**  
+> *Trả lời:* Không thể. Thứ nhất, 5 microservices không mở cổng ra máy host mà chỉ nằm trong mạng nội bộ Docker, mọi request bắt buộc đi qua API Gateway. Thứ hai, ngay đầu pipeline, Gateway xóa sạch toàn bộ các header `x-user-*` và `x-internal-secret` do client gửi lên, chặn mọi URL chứa `/internal`, xác thực chữ ký JWT và đối chiếu trạng thái tài khoản đang hoạt động (`active = true`) với `Auth Service`. Chỉ khi hợp lệ và đúng `ROLE_ADMIN`, Gateway mới tự gắn header ngữ cảnh và chuyển tiếp vào `/api/admin/*`.
